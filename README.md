@@ -8,6 +8,8 @@ This repo holds only that overlay, so core stays site-agnostic.
 |---|---|
 | `config/project_deps.exs` | Dependency plugins, appended to core's deps (kiln_cms#1967). Today that's [kiln_cloudinary](https://github.com/The-Verscienta/kiln_cloudinary), pinned by commit. |
 | `config/project.exs` | Registers the plugins and selects the Cloudinary image backend. It's installed as core's `config/project.exs`. |
+| `Dockerfile` | Adds ffmpeg and ffprobe to the built image, for audio and video: durations, posters and metadata stripping. |
+| `check-ffmpeg.sh` | Run inside the image by the workflow, to show that both work. |
 | `.github/workflows/image.yml` | Builds the image and pushes it to `ghcr.io/the-verscienta/kilncms-dev`. It can also trigger the Coolify redeploy. |
 
 ## How the image is built
@@ -23,9 +25,10 @@ with `--build-arg PROJECT=kilncms_dev`:
 - `config/project.exs` goes to `projects/kilncms_dev/project.exs`. The
   `PROJECT` build arg installs it as `config/project.exs` before `mix compile`.
 
-There's no Dockerfile copy here, so nothing drifts from core. After the push,
-the workflow checks that the release contains `kiln_cloudinary` and that
-`KilnCloudinary.Plugin` is in its config.
+There's no copy of the core Dockerfile here, so nothing drifts from core. This
+repo's own `Dockerfile` then installs ffmpeg on top of the result. Before the
+push, the workflow checks that the release contains `kiln_cloudinary`, that
+`KilnCloudinary.Plugin` is in its config, and that ffmpeg and ffprobe work.
 
 It runs on every push to this repo's `main` and on demand. **A core change
 reaches kilncms.dev only when this workflow runs**: dispatch it after merging
