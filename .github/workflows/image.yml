@@ -1,8 +1,9 @@
 name: Image
 
-# Builds kilncms.dev's image: a kiln_cms checkout with this repo's overlay laid
-# on top, built with kiln_cms's own Dockerfile, unchanged. Coolify runs the
-# pushed image. Nothing here copies the Dockerfile, so a core change to the
+# Builds kilncms.dev's image in two steps: a kiln_cms checkout with this repo's
+# overlay laid on top, built with kiln_cms's own Dockerfile, unchanged; then
+# this repo's small Dockerfile, which adds ffmpeg to that. Coolify runs the
+# pushed image. Nothing here copies the core Dockerfile, so a core change to the
 # build reaches kilncms.dev on the next run with no edit here.
 
 on:
@@ -68,15 +69,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push
+      # Pushed by digest, with no tag: only the next step uses it.
+      - name: Build kiln_cms with the overlay
+        id: core
         uses: docker/build-push-action@v7
         with:
           context: ./kiln
-          push: true
           platforms: linux/amd64
-          tags: |
-            ${{ env.IMAGE }}:latest
-            ${{ env.IMAGE }}:kiln-${{ steps.kiln.outputs.sha }}-overlay-${{ github.sha }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           # GIT_SHA is the core commit: it is what /editor/system reports as
           # the running Kiln. KILN_ML comes from the repository variable, empty
           # (the lean build) unless set.
@@ -92,12 +92,39 @@ jobs:
           # (kiln_cms#2097). The builder stays cached.
           no-cache-filters: runner
 
+      # Loaded into the runner's Docker, not pushed: the checks below run first,
+      # so a broken image never becomes `latest`. Never cached, for the same
+      # reason as the runner stage above.
+      - name: Add ffmpeg
+        uses: docker/build-push-action@v7
+        with:
+          context: ./overlay
+          load: true
+          no-cache: true
+          platforms: linux/amd64
+          provenance: false
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:kiln-${{ steps.kiln.outputs.sha }}-overlay-${{ github.sha }}
+          build-args: |
+            CORE_IMAGE=${{ env.IMAGE }}@${{ steps.core.outputs.digest }}
+
       - name: Check the plugin made it into the release
         run: |
           set -eu
-          docker pull "$IMAGE:latest"
           docker run --rm --entrypoint sh "$IMAGE:latest" -c \
             'ls -d /app/lib/kiln_cloudinary-* && grep -q KilnCloudinary.Plugin /app/releases/*/sys.config'
+
+      - name: Check ffmpeg and ffprobe
+        run: docker run --rm -i --entrypoint sh "$IMAGE:latest" < overlay/check-ffmpeg.sh
+
+      - name: Push
+        env:
+          KILN_SHA: ${{ steps.kiln.outputs.sha }}
+        run: |
+          set -eu
+          docker push "$IMAGE:kiln-$KILN_SHA-overlay-$GITHUB_SHA"
+          docker push "$IMAGE:latest"
 
   deploy:
     runs-on: ubuntu-24.04
